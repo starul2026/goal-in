@@ -80,6 +80,7 @@
         /* Custom Scrollbar */
         ::-webkit-scrollbar {
             width: 8px;
+            height: 8px;
         }
         ::-webkit-scrollbar-track {
             background: #111; 
@@ -103,6 +104,19 @@
             left: 0;
             width: 100%;
             height: 100%;
+        }
+
+        /* Results horizontal scroll alignment */
+        .results-wrapper {
+            display: flex;
+            gap: 2rem;
+            padding-bottom: 1rem;
+        }
+        /* Safely center if few items, but allow scroll if many */
+        @media (min-width: 768px) {
+            .results-wrapper {
+                justify-content: center;
+            }
         }
     </style>
 </head>
@@ -150,9 +164,9 @@
     <div id="canvas-container" class="flex-1 h-[65%] md:h-full w-full relative">
         <canvas id="game-canvas"></canvas>
         
-        <!-- Leaderboard -->
+        <!-- Small Leaderboard (In-game) -->
         <div id="leaderboard" class="absolute top-2 right-2 md:top-5 md:right-5 w-[220px] md:w-72 bg-black/80 border border-[#f0f] rounded-lg p-2 md:p-4 shadow-[0_0_15px_#f0f] hidden flex-col z-10">
-            <h2 class="text-xl md:text-2xl font-bold text-center mb-2 md:mb-4 neon-text-pink font-['Jua'] shrink-0">구분별 명예의 전당</h2>
+            <h2 class="text-xl md:text-2xl font-bold text-center mb-2 md:mb-4 neon-text-pink font-['Jua'] shrink-0">명예의 전당</h2>
             
             <div id="rankings" class="overflow-y-auto flex flex-col pr-1 md:pr-2 max-h-[50vh] md:max-h-[75vh] overscroll-contain">
                 <!-- Rankings grouped by category will be added here -->
@@ -162,6 +176,22 @@
         <!-- Start Overlay Message -->
         <div id="start-overlay" class="absolute inset-0 flex items-center justify-center pointer-events-none p-4 text-center z-10">
             <h2 class="text-2xl md:text-4xl neon-text-blue font-bold font-['Jua'] animate-pulse">참가자를 추가하고 시작하세요!</h2>
+        </div>
+    </div>
+
+    <!-- Final Full Screen Result Overlay -->
+    <div id="final-result-screen" class="fixed inset-0 bg-[#050505]/95 backdrop-blur-md z-50 hidden flex-col p-6 md:p-10 overflow-hidden">
+        <h2 class="text-4xl md:text-6xl font-bold text-center mb-8 neon-text-pink font-['Jua'] shrink-0 animate-pulse tracking-wider">✨ 레이스 최종 결과 ✨</h2>
+        
+        <!-- Horizontal Scrollable Area for Categories -->
+        <div class="flex-1 w-full overflow-x-auto overflow-y-hidden pb-4">
+            <div id="final-rankings" class="results-wrapper h-full w-max min-w-full px-4">
+                <!-- Categories will be injected here horizontally -->
+            </div>
+        </div>
+        
+        <div class="mt-8 flex justify-center shrink-0">
+            <button onclick="closeFinalResult()" class="neon-button-pink px-12 py-4 rounded-xl text-xl md:text-2xl font-bold font-['Jua'] tracking-widest shadow-[0_0_20px_#f0f] hover:scale-105 transition-transform">결과 닫기</button>
         </div>
     </div>
 
@@ -187,6 +217,8 @@
         const leaderboard = document.getElementById('leaderboard');
         const rankingsEl = document.getElementById('rankings');
         const startOverlay = document.getElementById('start-overlay');
+        const finalResultScreen = document.getElementById('final-result-screen');
+        const finalRankingsEl = document.getElementById('final-rankings');
 
         // --- Physics Engine (Matter.js) Setup ---
         const Engine = Matter.Engine,
@@ -232,12 +264,13 @@
 
         function addParticipantsWithCategory(list) {
             list.forEach(item => {
-                if (!participants.some(p => p.name === item.name && p.category === item.category)) {
+                const cat = item.category || '기본';
+                if (!participants.some(p => p.name === item.name && p.category === cat)) {
                     participants.push({
                         id: 'p_' + Date.now() + Math.random(),
                         name: item.name,
-                        category: item.category || '기본',
-                        color: getColorForCategory(item.category || '기본')
+                        category: cat,
+                        color: getColorForCategory(cat)
                     });
                 }
             });
@@ -253,7 +286,8 @@
                 tag.style.borderColor = p.color;
                 tag.style.color = p.color;
                 tag.style.boxShadow = `0 0 5px ${p.color}`;
-                tag.innerText = `[${p.category}] ${p.name}`;
+                // 구분이 '기본'일 경우 태그 없이 이름만 표시
+                tag.innerText = p.category === '기본' ? p.name : `[${p.category}] ${p.name}`;
                 participantListEl.appendChild(tag);
             });
             
@@ -293,8 +327,8 @@
 
                     // Loop through each column
                     for (let col = 0; col < categories.length; col++) {
-                        const categoryName = categories[col] ? String(categories[col]).trim() : `구분${col+1}`;
-                        if (categoryName === "") continue;
+                        let categoryName = categories[col] ? String(categories[col]).trim() : '';
+                        if (categoryName === "") categoryName = '기본'; // 구분이 비어있으면 기본값 처리
 
                         // Get names below this category
                         for (let row = 1; row < rows.length; row++) {
@@ -326,7 +360,7 @@
         // Manual Add Logic
         btnAddManual.addEventListener('click', () => {
             const names = manualNamesInput.value.split('\n');
-            const list = names.filter(n => n.trim()).map(n => ({ name: n.trim(), category: '직접입력' }));
+            const list = names.filter(n => n.trim()).map(n => ({ name: n.trim(), category: '기본' }));
             addParticipantsWithCategory(list);
             manualNamesInput.value = '';
         });
@@ -344,6 +378,68 @@
             rankingsEl.innerHTML = '';
             setupMap();
         });
+
+        // --- Final Result Overlay Logic ---
+        function showFinalResults() {
+            finalRankingsEl.innerHTML = '';
+
+            // 구분별 그룹화
+            const groupedRankings = {};
+            rankings.forEach(p => {
+                if (!groupedRankings[p.category]) groupedRankings[p.category] = [];
+                groupedRankings[p.category].push(p);
+            });
+
+            for (const [category, members] of Object.entries(groupedRankings)) {
+                const catColor = getColorForCategory(category);
+                
+                // 가로로 나열될 각각의 열(Column) 생성
+                const col = document.createElement('div');
+                col.className = 'flex flex-col gap-3 w-72 md:w-80 h-full shrink-0';
+                
+                const headerText = category === '기본' ? '▶ 전체 순위' : `▶ [${category}]`;
+                
+                col.innerHTML = `
+                    <div class="font-bold text-2xl md:text-3xl mb-2 pb-3 border-b-2 font-['Jua'] tracking-wider text-center shrink-0" style="color: ${catColor}; border-color: ${catColor}; text-shadow: 0 0 10px ${catColor}">
+                        ${headerText}
+                    </div>
+                    <div class="flex-1 overflow-y-auto pr-2 space-y-3 pb-6">
+                        <!-- 항목들 들어갈 곳 -->
+                    </div>
+                `;
+                
+                const listContainer = col.querySelector('div.flex-1');
+
+                members.forEach((p, index) => {
+                    const item = document.createElement('div');
+                    item.className = `flex items-center gap-3 p-3 md:p-4 rounded-xl bg-[#111] border-2 w-full shrink-0 transform transition hover:scale-105`;
+                    item.style.borderColor = p.color;
+                    item.style.boxShadow = `0 0 10px ${p.color}40`;
+                    
+                    let rankText = `${index + 1}등`;
+                    let rankStyle = 'text-gray-400';
+                    if(index === 0) { rankText = '🥇 1등'; rankStyle = 'text-yellow-400 text-xl md:text-2xl scale-110'; }
+                    else if(index === 1) { rankText = '🥈 2등'; rankStyle = 'text-gray-300 text-lg md:text-xl'; }
+                    else if(index === 2) { rankText = '🥉 3등'; rankStyle = 'text-yellow-700 text-lg md:text-xl'; }
+
+                    item.innerHTML = `
+                        <span class="font-bold text-base md:text-lg w-16 md:w-20 whitespace-nowrap shrink-0 text-center ${rankStyle}" style="${index > 2 ? `color: ${p.color}` : ''}">${rankText}</span>
+                        <span class="text-white font-bold text-lg md:text-xl truncate flex-1" title="${p.name}">${p.name}</span>
+                    `;
+                    listContainer.appendChild(item);
+                });
+
+                finalRankingsEl.appendChild(col);
+            }
+
+            finalResultScreen.classList.remove('hidden');
+            finalResultScreen.classList.add('flex');
+        }
+
+        function closeFinalResult() {
+            finalResultScreen.classList.add('hidden');
+            finalResultScreen.classList.remove('flex');
+        }
 
         // --- Physics Map Setup ---
         function setupMap() {
@@ -511,16 +607,18 @@
                 groupedRankings[p.category].push(p);
             });
 
-            // UI 렌더링
+            // 우측 상단 미니 리더보드 UI 렌더링
             for (const [category, members] of Object.entries(groupedRankings)) {
-                // 카테고리 헤더 생성
-                const catColor = getColorForCategory(category);
-                const catHeader = document.createElement('div');
-                catHeader.className = 'font-bold text-sm md:text-base mt-4 mb-2 pb-1 border-b font-["Jua"] tracking-wider sticky top-0 bg-black/90 z-10';
-                catHeader.style.color = catColor;
-                catHeader.style.borderColor = catColor;
-                catHeader.innerText = `▶ [${category}] 도착 순위`;
-                rankingsEl.appendChild(catHeader);
+                // 카테고리 헤더 생성 (구분이 '기본'이 아닐 때만 표시)
+                if (category !== '기본') {
+                    const catColor = getColorForCategory(category);
+                    const catHeader = document.createElement('div');
+                    catHeader.className = 'font-bold text-sm md:text-base mt-4 mb-2 pb-1 border-b font-["Jua"] tracking-wider sticky top-0 bg-black/90 z-10';
+                    catHeader.style.color = catColor;
+                    catHeader.style.borderColor = catColor;
+                    catHeader.innerText = `▶ [${category}] 도착 순위`;
+                    rankingsEl.appendChild(catHeader);
+                }
 
                 // 그룹 내 등수 렌더링
                 members.forEach((p, index) => {
@@ -554,9 +652,11 @@
                     btnStart.innerText = "다시 하기";
                     btnStart.classList.remove('hidden');
                     btnStop.classList.add('hidden');
-                    startOverlay.style.display = 'flex';
-                    startOverlay.innerHTML = `<h2 class="text-2xl md:text-5xl font-bold font-['Jua']" style="color: #0f0; text-shadow: 0 0 20px #0f0;">레이스 종료!</h2>`;
-                }, 800);
+                    startOverlay.style.display = 'none';
+                    
+                    // 레이스 종료 시 전체 화면 결과창 호출
+                    showFinalResults();
+                }, 1000);
             }
         }
 
@@ -664,10 +764,19 @@
                 ctx.fill();
 
                 if (!ball.isFinished) {
-                    ctx.fillStyle = '#fff';
-                    ctx.font = 'bold 13px Orbit';
+                    // 공의 반지름(r)에 비례하여 폰트 크기 동적 계산 (최소 12px, 최대 28px)
+                    const fontSize = Math.max(12, Math.min(28, r * 1.5));
+                    ctx.font = `bold ${fontSize}px Orbit`;
                     ctx.textAlign = 'center';
-                    ctx.fillText(p.name, x, y - r - 8);
+                    
+                    // 가독성을 높이기 위한 검은색 텍스트 테두리 (Stroke) 적용
+                    ctx.lineWidth = 3;
+                    ctx.strokeStyle = '#000';
+                    ctx.strokeText(p.name, x, y - r - 6);
+
+                    // 흰색 텍스트 채우기
+                    ctx.fillStyle = '#fff';
+                    ctx.fillText(p.name, x, y - r - 6);
                 }
             });
             ctx.restore();
@@ -690,11 +799,16 @@
             leaderboard.classList.remove('hidden');
 
             const spawnX = canvas.width / 2;
+            
+            // 참가자 수에 따른 동적 공 크기(반지름) 계산 로직
+            const pCount = participants.length;
+            const dynamicRadius = Math.max(8, Math.min(26, 120 / Math.sqrt(pCount)));
+
             participants.forEach((p, index) => {
                 const offsetX = (Math.random() - 0.5) * (canvas.width * 0.85);
                 const offsetY = -150 - (Math.random() * 200); 
 
-                const ball = Bodies.circle(spawnX + offsetX, offsetY, 11, {
+                const ball = Bodies.circle(spawnX + offsetX, offsetY, dynamicRadius, {
                     restitution: 0.75, friction: 0, density: 0.05, label: 'ball'
                 });
                 ball.participantId = p.id;
